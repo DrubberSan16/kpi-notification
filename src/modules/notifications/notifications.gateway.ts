@@ -11,6 +11,8 @@ import {
 import type { Server, Socket } from 'socket.io';
 
 @WebSocketGateway({
+  // Socket.IO conserva el identificador privado y el último offset recibido.
+  connectionStateRecovery: { maxDisconnectionDuration: 120_000, skipMiddlewares: false },
   namespace: '/notifications',
   path: '/kpi_notification/socket.io',
   cors: {
@@ -39,12 +41,17 @@ export class NotificationsGateway
             signal: AbortSignal.timeout(5000),
           },
         );
-        if (!response.ok) throw new Error(`invalid-token-${response.status}`);
+        if (response.status === 401 || response.status === 403) return next(new Error('unauthorized'));
+        if (!response.ok) throw new Error('session-service-unavailable');
         const payload = (await response.json()) as { user?: Record<string, unknown> };
-        client.data.authUser = payload.user ?? {};
+        const previous = client.data.authUser;
+        if (!payload.user?.userId || (client.recovered && previous?.userId !== payload.user.userId)) {
+          return next(new Error('unauthorized'));
+        }
+        client.data.authUser = payload.user;
         next();
       } catch {
-        next(new Error('unauthorized'));
+        next(new Error('session-service-unavailable'));
       }
     });
   }
