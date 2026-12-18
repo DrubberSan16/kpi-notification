@@ -125,25 +125,26 @@ export class NotificationsService {
     recipient?: string;
   }) {
     const take = Math.min(Math.max(Number(filters.limit || 20), 1), 100);
+    // Aplicar visibilidad antes de limitar: otros destinatarios pueden llenar
+    // toda la ventana durante la desconexión de un usuario.
+    const recipientTokens = this.parseRecipientsFilter(filters.recipient);
+    if (!recipientTokens.length) return [];
     const qb = this.outboxRepo
       .createQueryBuilder('n')
       .where('n.is_deleted = false')
       .andWhere('n.channel_code = :channel', { channel: 'IN_APP' })
+      .andWhere(`(n.to_recipients = '[]'::jsonb OR jsonb_exists_any(n.to_recipients, CAST(:tokens AS text[])))`,
+        { tokens: recipientTokens })
       .orderBy('n.created_at', 'DESC')
-      .take(take * 4);
+      .addOrderBy('n.id', 'DESC')
+      .take(take);
 
     if (filters.status) {
       qb.andWhere('n.status = :status', { status: filters.status.toUpperCase() });
     }
 
     const rows = await qb.getMany();
-    const recipientTokens = this.parseRecipientsFilter(filters.recipient);
-    const filtered = rows.filter((row) => {
-      if (!recipientTokens.length) return false;
-      return this.isVisibleToRecipients(row, recipientTokens);
-    });
-
-    return filtered.slice(0, take).map((row) => this.mapNotification(row));
+    return rows.map(row => this.mapNotification(row));
   }
 
   async markAsRead(id: string, recipient?: string) {
